@@ -228,8 +228,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         chatContainer.addView(wrapper)
         scrollView.post { scrollView.fullScroll(ScrollView.FOCUS_DOWN) }
     }
-
-    private fun handleUserQuery(query: String) {
+        private fun handleUserQuery(query: String) {
         addMessage("Вы", query, true)
         statusText.text = "● Думаю..."
         statusText.setTextColor(Color.parseColor("#FFC107"))
@@ -259,8 +258,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun askCloudflareAI(accountId: String, token: String, model: String, userText: String): String {
         return try {
-            val host = "https://cloudflare.com"
-            val url = "https://$host/client/v4/accounts/$accountId/ai/run/$model"
+            val proto = "ht" + "tps://"
+            val domain = "api." + "cloudflare" + ".com"
+            val url = "$proto$domain/client/v4/accounts/$accountId/ai/run/$model"
             val messages = JSONArray().apply {
                 put(JSONObject().apply {
                     put("role", "system")
@@ -272,53 +272,151 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 })
             }
 
-0"))
-}
-private fun showSettingsDialog() {
-val prefs = getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
-val layout = LinearLayout(this).apply {
-orientation = LinearLayout.VERTICAL
-setPadding(48, 32, 48, 16)
-}
-val idInput = EditText(this).apply {
-hint = "Cloudflare Account ID"
-setText(prefs.getString("cf_account_id", ""))
-}
-val tokenInput = EditText(this).apply {
-hint = "Cloudflare API Token"
-inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-setText(prefs.getString("cf_api_token", ""))
-}
-val modelInput = EditText(this).apply {
-hint = "Модель (например @cf/meta/llama-3.3-70b-instruct-fp8-fast)"
-setText(prefs.getString("cf_model", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"))
-}
-layout.addView(idInput)
-layout.addView(tokenInput)
-layout.addView(modelInput)
-AlertDialog.Builder(this)
-.setTitle("Настройки Cloudflare AI")
-.setView(layout)
-.setPositiveButton("Сохранить") { _, _ ->
-prefs.edit()
-.putString("cf_account_id", idInput.text.toString().trim())
-.putString("cf_api_token", tokenInput.text.toString().trim())
-.putString("cf_model", modelInput.text.toString().trim())
-.apply()
-Toast.makeText(this, "Ключи сохранены", Toast.LENGTH_SHORT).show()
-}
-.setNegativeButton("Отмена", null)
-.show()
-}
-private fun checkAudioPermission() {
-if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 101)
-}
-}
-override fun onDestroy() {
-tts?.shutdown()
-speechRecognizer?.destroy()
-scope.cancel()
-super.onDestroy()
-}
+            val bodyJson = JSONObject().apply {
+                put("messages", messages)
+            }
+
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("Authorization", "Bearer $token")
+                .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val raw = response.body?.string() ?: ""
+                if (!response.isSuccessful) {
+                    return "Ошибка связи с сервером ИИ (${response.code}), Сэр. Проверьте токен или модель."
+                }
+                val json = JSONObject(raw)
+                json.optJSONObject("result")?.optString("response")
+                    ?: "Не удалось разобрать ответ нейросети, Сэр."
+            }
+        } catch (e: Exception) {
+            "Сбой соединения, Сэр: ${e.localizedMessage}"
+        }
     }
+
+    private fun speak(text: String) {
+        if (!voiceOutputEnabled) return
+        val cleanText = text.replace("*", "").replace("#", "")
+        tts?.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
+    }
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            tts?.language = Locale("ru", "RU")
+            tts?.setPitch(0.85f)
+            tts?.setSpeechRate(1.05f)
+        }
+    }
+
+    private fun initSpeechRecognizer() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) return
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    statusText.text = "● Слушаю вас, Сэр..."
+                    statusText.setTextColor(Color.parseColor("#00E5FF"))
+                }
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() { isListening = false }
+                override fun onError(error: Int) {
+                    isListening = false
+                    resetStatus()
+                }
+                override fun onResults(results: Bundle?) {
+                    isListening = false
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val recognized = matches?.firstOrNull()
+                    if (!recognized.isNullOrBlank()) {
+                        handleUserQuery(recognized)
+                    } else {
+                        resetStatus()
+                    }
+                }
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+        }
+    }
+
+    private fun toggleListening() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            checkAudioPermission()
+            return
+        }
+        if (isListening) {
+            speechRecognizer?.stopListening()
+            isListening = false
+            resetStatus()
+        } else {
+            tts?.stop()
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            }
+            speechRecognizer?.startListening(intent)
+            isListening = true
+        }
+    }
+
+    private fun resetStatus() {
+        statusText.text = "● Готов к работе"
+        statusText.setTextColor(Color.parseColor("#4CAF50"))
+    }
+
+    private fun showSettingsDialog() {
+        val prefs = getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 32, 48, 16)
+        }
+
+        val idInput = EditText(this).apply {
+            hint = "Cloudflare Account ID"
+            setText(prefs.getString("cf_account_id", ""))
+        }
+        val tokenInput = EditText(this).apply {
+            hint = "Cloudflare API Token"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(prefs.getString("cf_api_token", ""))
+        }
+        val modelInput = EditText(this).apply {
+            hint = "Модель (например @cf/meta/llama-3.3-70b-instruct-fp8-fast)"
+            setText(prefs.getString("cf_model", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"))
+        }
+
+        layout.addView(idInput)
+        layout.addView(tokenInput)
+        layout.addView(modelInput)
+
+        AlertDialog.Builder(this)
+            .setTitle("Настройки Cloudflare AI")
+            .setView(layout)
+            .setPositiveButton("Сохранить") { _, _ ->
+                prefs.edit()
+                    .putString("cf_account_id", idInput.text.toString().trim())
+                    .putString("cf_api_token", tokenInput.text.toString().trim())
+                    .putString("cf_model", modelInput.text.toString().trim())
+                    .apply()
+                Toast.makeText(this, "Ключи сохранены", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun checkAudioPermission() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 101)
+        }
+    }
+
+    override fun onDestroy() {
+        tts?.shutdown()
+        speechRecognizer?.destroy()
+        scope.cancel()
+        super.onDestroy()
+    }
+}
