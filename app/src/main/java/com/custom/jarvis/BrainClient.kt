@@ -41,13 +41,11 @@ object BrainClient {
 """.trimIndent()
 
     fun processRequest(context: Context, userText: String): String {
-        // 1. Сначала проверяем локальное управление телефоном без ключей и интернета
         val localResult = LocalCommandParser.tryExecuteLocal(context, userText)
         if (localResult != null) {
             return localResult
         }
 
-        // 2. Если это не локальная команда — запускаем умный роутер ИИ с автопереключением
         val prefs = context.getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
         val providers = buildProviderQueue(prefs)
 
@@ -77,8 +75,7 @@ object BrainClient {
         val apiKey: String,
         val model: String
     )
-
-    private fun buildProviderQueue(prefs: android.content.SharedPreferences): List<AiProvider> {
+private fun buildProviderQueue(prefs: android.content.SharedPreferences): List<AiProvider> {
         val list = mutableListOf<AiProvider>()
         val h = "ht" + "tps://"
 
@@ -87,28 +84,28 @@ object BrainClient {
         val cfModel = prefs.getString("cf_model", "@cf/meta/llama-3.3-70b-instruct-fp8-fast")?.trim() ?: "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
         if (cfId.isNotEmpty() && cfToken.isNotEmpty()) {
             val d = "api." + "cloudflare" + ".com"
-            list.add(AiProvider("cloudflare", "Cloudflare AI", "$h$d/client/v4/accounts/$cfId/ai/run/$cfModel", cfToken, cfModel))
+            list.add(AiProvider("cloudflare", "Cloudflare AI", "hd/client/v4/accounts/cfId/ai/run/cfModel", cfToken, cfModel))
         }
 
         val orKey = prefs.getString("or_api_key", "")?.trim() ?: ""
         val orModel = prefs.getString("or_model", "openrouter/free")?.trim() ?: "openrouter/free"
         if (orKey.isNotEmpty()) {
             val d = "openrouter" + ".ai"
-            list.add(AiProvider("openai", "OpenRouter", "$h$d/api/v1/chat/completions", orKey, orModel))
+            list.add(AiProvider("openai", "OpenRouter", "hd/api/v1/chat/completions", orKey, orModel))
         }
 
         val groqKey = prefs.getString("groq_api_key", "")?.trim() ?: ""
         val groqModel = prefs.getString("groq_model", "llama-3.3-70b-versatile")?.trim() ?: "llama-3.3-70b-versatile"
         if (groqKey.isNotEmpty()) {
             val d = "api." + "groq" + ".com"
-            list.add(AiProvider("openai", "Groq", "$h$d/openai/v1/chat/completions", groqKey, groqModel))
+            list.add(AiProvider("openai", "Groq", "hd/openai/v1/chat/completions", groqKey, groqModel))
         }
 
         val gemKey = prefs.getString("gemini_api_key", "")?.trim() ?: ""
         val gemModel = prefs.getString("gemini_model", "gemini-2.0-flash")?.trim() ?: "gemini-2.0-flash"
         if (gemKey.isNotEmpty()) {
             val d = "generativelanguage." + "googleapis" + ".com"
-            list.add(AiProvider("gemini", "Google Gemini", "$h$d/v1beta/models/$gemModel:generateContent?key=$gemKey", gemKey, gemModel))
+            list.add(AiProvider("gemini", "Google Gemini", "hd/v1beta/models/gemModel:generateContent?key=gemKey", gemKey, gemModel))
         }
 
         val customUrl = prefs.getString("custom_api_url", "")?.trim() ?: ""
@@ -120,11 +117,13 @@ object BrainClient {
 
         return list
     }
-private fun callProvider(p: AiProvider, userText: String): String? {
+
+    private fun callProvider(p: AiProvider, userText: String): String? {
         return try {
             val bodyStr = when (p.type) {
                 "gemini" -> {
-                    val parts = JSONArray().put(JSONObject().put("text", "\(SYSTEM_PROMPT\n\nЗапрос пользователя: \)userText"))
+                    val promptFull = SYSTEM_PROMPT + "\n\nЗапрос пользователя: " + userText
+                    val parts = JSONArray().put(JSONObject().put("text", promptFull))
                     val contents = JSONArray().put(JSONObject().put("parts", parts))
                     JSONObject().put("contents", contents).toString()
                 }
@@ -146,7 +145,7 @@ private fun callProvider(p: AiProvider, userText: String): String? {
                 .post(bodyStr.toRequestBody("application/json".toMediaType()))
 
             if (p.type != "gemini") {
-                reqBuilder.addHeader("Authorization", "Bearer \${p.apiKey}")
+                reqBuilder.addHeader("Authorization", "Bearer " + p.apiKey)
             }
 
             client.newCall(reqBuilder.build()).execute().use { resp ->
