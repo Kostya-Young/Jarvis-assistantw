@@ -1,4 +1,4 @@
-name: Build Jarvis v1.0 APK
+name: Build Jarvis v2.0 APK
 
 on:
   push:
@@ -11,12 +11,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Generate Manifest and Accessibility XML
+      - name: Generate Icon, Manifest and XML
         run: |
           python3 -c '
           import os
           os.makedirs("app/src/main/res/xml", exist_ok=True)
+          os.makedirs("app/src/main/res/drawable", exist_ok=True)
           ns = "ht" + "tp://" + "schemas." + "android" + ".com/apk/res/android"
+
+          icon_xml = f"""<?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="{ns}" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#080C12" android:pathData="M0,0h108v108h-108z"/>
+              <path android:strokeColor="#00E5FF" android:strokeWidth="3" android:fillColor="#00000000" android:pathData="M54,16 A38,38 0 1,1 53.9,16 Z"/>
+              <path android:strokeColor="#1E88E5" android:strokeWidth="5" android:fillColor="#00000000" android:pathData="M54,26 A28,28 0 1,1 53.9,26 Z"/>
+              <path android:fillColor="#00E5FF" android:pathData="M54,39 A15,15 0 1,1 53.9,39 Z"/>
+              <path android:fillColor="#FFFFFF" android:pathData="M54,47 A7,7 0 1,1 53.9,47 Z"/>
+          </vector>"""
+          with open("app/src/main/res/drawable/ic_jarvis_launcher.xml", "w") as f:
+              f.write(icon_xml)
+
           acc_xml = f"""<?xml version="1.0" encoding="utf-8"?>
           <accessibility-service xmlns:android="{ns}"
               android:accessibilityEventTypes="typeAllMask"
@@ -26,10 +39,11 @@ jobs:
               android:notificationTimeout="100" />"""
           with open("app/src/main/res/xml/accessibility_service_config.xml", "w") as f:
               f.write(acc_xml)
-          manifest_xml = f"""<?xml version="1.0" encoding="utf-8"?>
+              manifest_xml = f"""<?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="{ns}">
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -40,6 +54,8 @@ jobs:
               <uses-permission android:name="android.permission.FLASHLIGHT" />
               <application
                   android:allowBackup="true"
+                  android:icon="@drawable/ic_jarvis_launcher"
+                  android:roundIcon="@drawable/ic_jarvis_launcher"
                   android:label="J.A.R.V.I.S."
                   android:requestLegacyExternalStorage="true"
                   android:supportsRtl="true"
@@ -88,10 +104,12 @@ jobs:
           gradle-version: '8.5'
 
       - name: Build APK
-        run: gradle assembleDebug
+        run: |
+          gradle assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk Jarvis.apk
 
-      - name: Upload APK
+      - name: Upload Jarvis.apk
         uses: actions/upload-artifact@v4
         with:
-          name: Jarvis-Assistant-v1.0
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Jarvis-v2.0
+          path: Jarvis.apk
