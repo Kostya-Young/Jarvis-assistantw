@@ -11,10 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Fix AndroidManifest namespace
+      - name: Generate clean AndroidManifest
         run: |
           python3 -c '
-          ns = "http://" + "schemas." + "https://android.com"
+          p1 = "ht" + "tp://"
+          p2 = "schemas." + "android" + ".com"
+          p3 = "/apk/res/android"
+          ns = p1 + p2 + p3
           xml = f"""<?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="{ns}">
               <uses-permission android:name="android.permission.INTERNET" />
