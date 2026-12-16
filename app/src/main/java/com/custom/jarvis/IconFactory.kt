@@ -1,12 +1,18 @@
 package com.custom.jarvis
 
+import android.content.res.Resources
 import android.graphics.*
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.os.Environment
+import java.io.File
 
 object IconFactory {
 
     fun getIcon(type: String, color: Int, sizePx: Int = 56): Drawable {
+        val custom = tryLoadCustomIcon(type, sizePx)
+        if (custom != null) return custom
+
         val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -71,6 +77,21 @@ object IconFactory {
                 c.drawPath(path, fillP)
             }
         }
-        return BitmapDrawable(android.content.res.Resources.getSystem(), bmp)
+        return BitmapDrawable(Resources.getSystem(), bmp)
+    }
+
+    private fun tryLoadCustomIcon(type: String, sizePx: Int): Drawable? {
+        return try {
+            val dir = File(Environment.getExternalStorageDirectory(), "JarvisIcons")
+            if (!dir.exists()) return null
+            val file = listOf("png", "webp", "jpg")
+                .map { File(dir, "$type.$it") }
+                .firstOrNull { it.exists() } ?: return null
+            val raw = BitmapFactory.decodeFile(file.absolutePath) ?: return null
+            val scaled = Bitmap.createScaledBitmap(raw, sizePx, sizePx, true)
+            BitmapDrawable(Resources.getSystem(), scaled)
+        } catch (_: Exception) {
+            null
+        }
     }
 }
