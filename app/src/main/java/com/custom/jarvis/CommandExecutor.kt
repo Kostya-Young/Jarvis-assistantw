@@ -136,6 +136,7 @@ object CommandExecutor {
         } catch (e: Exception) {
             "Ошибка управления фонариком, Сэр: ${e.localizedMessage}"
         }
+    }
 private fun resolveStorageFile(relativePath: String): File {
         val root = Environment.getExternalStorageDirectory()
         val clean = relativePath.removePrefix("/sdcard/").removePrefix("/storage/emulated/0/").trimStart('/')
@@ -261,4 +262,4 @@ private fun resolveStorageFile(relativePath: String): File {
             false
         }
     }
-    }
+}
