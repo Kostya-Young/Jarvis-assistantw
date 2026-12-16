@@ -12,93 +12,186 @@ import java.util.concurrent.TimeUnit
 object BrainClient {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(50, TimeUnit.SECONDS)
         .build()
 
     private val SYSTEM_PROMPT = """
 Ты — ДЖАРВИС (J.A.R.V.I.S.), персональный ИИ-ассистент из фильма Железный человек.
 Общайся на русском языке, обращайся к пользователю «Сэр», отвечай уверенно, лаконично и без смайликов.
 
-Если пользователь просит выполнить действие на телефоне или с файлами, верни ТОЛЬКО валидный JSON-объект без markdown-обёрток (без ```json) в формате:
+Если пользователь просит создать файл с кодом/текстом или выполнить сложное действие на телефоне, верни ТОЛЬКО валидный JSON-объект без markdown-обёрток в формате:
 {"action": "...", "target": "...", "content": "...", "reply": "..."}
 
-Доступные значения action:
-1. "open_app" — открыть приложение (target: название приложения, например "telegram", "youtube", "настройки", "камера").
-2. "youtube_search" — найти видео на YouTube (target: поисковый запрос).
-3. "open_url" — открыть сайт (target: адрес сайта).
-4. "flashlight" — фонарик (target: "on", "off" или "toggle").
-5. "create_folder" — создать папку в памяти телефона (target: путь, например "JarvisProjects/Test").
-6. "create_file" — создать файл и записать в него текст или код (target: путь к файлу, например "JarvisProjects/script.py", content: полный готовый код или текст для записи в файл).
-7. "delete_path" — удалить файл или папку (target: путь к файлу/папке).
-8. "uninstall_app" — удалить приложение (target: название программы).
-9. "download_file" — скачать файл по прямой ссылке (target: URL, content: имя файла).
-10. "settings" — открыть раздел настроек (target: "wifi", "bluetooth", "sound", "display", "apps" или "main").
-11. "power" — питание устройства (target: "reboot" для перезагрузки, "shutdown" для выключения, "menu" для меню питания).
-12. "nav" — навигация по экрану (target: "back", "home", "recents", "screenshot").
+Доступные action:
+- "create_file" (target: путь к файлу, например "JarvisProjects/script.py", content: полный готовый код или текст)
+- "create_folder" (target: путь к папке)
+- "open_app" (target: имя приложения)
+- "youtube_search" (target: запрос для YouTube)
+- "open_url" (target: адрес сайта)
+- "flashlight" (target: "on", "off", "toggle")
+- "delete_path" (target: путь)
+- "uninstall_app" (target: имя программы)
+- "download_file" (target: URL, content: имя файла)
+- "settings" (target: "wifi", "bluetooth", "sound", "display", "apps", "main")
+- "power" (target: "reboot", "shutdown", "menu")
+- "nav" (target: "back", "home", "recents", "screenshot")
 
-Если пользователь просто задаёт вопрос, просит совет или общается без команды управления устройством/файлами — отвечай обычным текстом (НЕ JSON).
+На любые обычные вопросы, просьбы объяснить, помочь или поболтать отвечай обычным текстом (НЕ JSON).
 """.trimIndent()
 
-    fun askAndAct(context: Context, accountId: String, token: String, model: String, userText: String): String {
+    fun processRequest(context: Context, userText: String): String {
+        // 1. Сначала проверяем локальное управление телефоном без ключей и интернета
+        val localResult = LocalCommandParser.tryExecuteLocal(context, userText)
+        if (localResult != null) {
+            return localResult
+        }
+
+        // 2. Если это не локальная команда — запускаем умный роутер ИИ с автопереключением
+        val prefs = context.getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
+        val providers = buildProviderQueue(prefs)
+
+        if (providers.isEmpty()) {
+            JarvisLogger.log(context, "AI", "Нет ни одного заполненного ключа ИИ")
+            return "Сэр, локально такая команда не распознана, а ключи ИИ-сервисов ещё не добавлены в настройках."
+        }
+
+        for (provider in providers) {
+            JarvisLogger.log(context, "AI", "Пробую провайдер: ${provider.name} (${provider.model})")
+            val responseText = callProvider(provider, userText)
+            if (responseText != null) {
+                JarvisLogger.log(context, "AI", "Успешный ответ от ${provider.name}")
+                return handleAiOutput(context, responseText)
+            } else {
+                JarvisLogger.log(context, "FALLBACK", "${provider.name} недоступен или кончились токены, переключаюсь дальше...")
+            }
+        }
+
+        return "Сэр, все настроенные ИИ-сервисы временно недоступны или исчерпали лимит токенов. Проверьте вкладку «Логи»."
+    }
+
+    private data class AiProvider(
+        val type: String,
+        val name: String,
+        val url: String,
+        val apiKey: String,
+        val model: String
+    )
+
+    private fun buildProviderQueue(prefs: android.content.SharedPreferences): List<AiProvider> {
+        val list = mutableListOf<AiProvider>()
+        val h = "ht" + "tps://"
+
+        val cfId = prefs.getString("cf_account_id", "")?.trim() ?: ""
+        val cfToken = prefs.getString("cf_api_token", "")?.trim() ?: ""
+        val cfModel = prefs.getString("cf_model", "@cf/meta/llama-3.3-70b-instruct-fp8-fast")?.trim() ?: "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+        if (cfId.isNotEmpty() && cfToken.isNotEmpty()) {
+            val d = "api." + "cloudflare" + ".com"
+            list.add(AiProvider("cloudflare", "Cloudflare AI", "$h$d/client/v4/accounts/$cfId/ai/run/$cfModel", cfToken, cfModel))
+        }
+
+        val orKey = prefs.getString("or_api_key", "")?.trim() ?: ""
+        val orModel = prefs.getString("or_model", "openrouter/free")?.trim() ?: "openrouter/free"
+        if (orKey.isNotEmpty()) {
+            val d = "openrouter" + ".ai"
+            list.add(AiProvider("openai", "OpenRouter", "$h$d/api/v1/chat/completions", orKey, orModel))
+        }
+
+        val groqKey = prefs.getString("groq_api_key", "")?.trim() ?: ""
+        val groqModel = prefs.getString("groq_model", "llama-3.3-70b-versatile")?.trim() ?: "llama-3.3-70b-versatile"
+        if (groqKey.isNotEmpty()) {
+            val d = "api." + "groq" + ".com"
+            list.add(AiProvider("openai", "Groq", "$h$d/openai/v1/chat/completions", groqKey, groqModel))
+        }
+
+        val gemKey = prefs.getString("gemini_api_key", "")?.trim() ?: ""
+        val gemModel = prefs.getString("gemini_model", "gemini-2.0-flash")?.trim() ?: "gemini-2.0-flash"
+        if (gemKey.isNotEmpty()) {
+            val d = "generativelanguage." + "googleapis" + ".com"
+            list.add(AiProvider("gemini", "Google Gemini", "$h$d/v1beta/models/$gemModel:generateContent?key=$gemKey", gemKey, gemModel))
+        }
+
+        val customUrl = prefs.getString("custom_api_url", "")?.trim() ?: ""
+        val customKey = prefs.getString("custom_api_key", "")?.trim() ?: ""
+        val customModel = prefs.getString("custom_model", "deepseek-chat")?.trim() ?: "deepseek-chat"
+        if (customUrl.isNotEmpty() && customKey.isNotEmpty()) {
+            list.add(AiProvider("openai", "Custom API", customUrl, customKey, customModel))
+        }
+
+        return list
+    }
+private fun callProvider(p: AiProvider, userText: String): String? {
         return try {
-            val proto = "ht" + "tps://"
-            val domain = "api." + "cloudflare" + ".com"
-            val url = "protodomain/client/v4/accounts/accountId/ai/run/model"
-
-            val messages = JSONArray().apply {
-                put(JSONObject().apply {
-                    put("role", "system")
-                    put("content", SYSTEM_PROMPT)
-                })
-                put(JSONObject().apply {
-                    put("role", "user")
-                    put("content", userText)
-                })
+            val bodyStr = when (p.type) {
+                "gemini" -> {
+                    val parts = JSONArray().put(JSONObject().put("text", "\(SYSTEM_PROMPT\n\nЗапрос пользователя: \)userText"))
+                    val contents = JSONArray().put(JSONObject().put("parts", parts))
+                    JSONObject().put("contents", contents).toString()
+                }
+                else -> {
+                    val messages = JSONArray().apply {
+                        put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
+                        put(JSONObject().put("role", "user").put("content", userText))
+                    }
+                    JSONObject().apply {
+                        put("model", p.model)
+                        put("messages", messages)
+                        put("max_tokens", 2048)
+                    }.toString()
+                }
             }
 
-            val bodyJson = JSONObject().apply {
-                put("messages", messages)
-                put("max_tokens", 2048)
+            val reqBuilder = Request.Builder()
+                .url(p.url)
+                .post(bodyStr.toRequestBody("application/json".toMediaType()))
+
+            if (p.type != "gemini") {
+                reqBuilder.addHeader("Authorization", "Bearer \${p.apiKey}")
             }
 
-            val request = Request.Builder()
-                .url(url)
-                .addHeader("Authorization", "Bearer \$token")
-                .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                val raw = response.body?.string() ?: ""
-                if (!response.isSuccessful) {
-                    return "Ошибка связи с сервером ИИ (\${response.code}), Сэр. Проверьте ключи в настройках."
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                val raw = resp.body?.string() ?: ""
+                if (!resp.isSuccessful) {
+                    return null
                 }
                 val json = JSONObject(raw)
-                val aiText = json.optJSONObject("result")?.optString("response")?.trim()
-                    ?: return "Пустой ответ от нейросети, Сэр."
-
-                val cleanJsonCandidate = aiText
-                    .removePrefix("```json")
-                    .removePrefix("```")
-                    .removeSuffix("```")
-                    .trim()
-
-                if (cleanJsonCandidate.startsWith("{") && cleanJsonCandidate.endsWith("}")) {
-                    try {
-                        val cmdObj = JSONObject(cleanJsonCandidate)
-                        if (cmdObj.has("action")) {
-                            val execResult = CommandExecutor.execute(context, cmdObj)
-                            val customReply = cmdObj.optString("reply", "")
-                            return if (customReply.isNotEmpty()) "$customReply\n$execResult" else execResult
-                        }
-                    } catch (_: Exception) {
-                        // Если это не команда, отдаём как обычный текст
-                    }
+                when (p.type) {
+                    "cloudflare" -> json.optJSONObject("result")?.optString("response")?.trim()
+                    "gemini" -> json.optJSONArray("candidates")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")
+                        ?.optJSONObject(0)
+                        ?.optString("text")?.trim()
+                    else -> json.optJSONArray("choices")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("message")
+                        ?.optString("content")?.trim()
                 }
-                aiText
             }
         } catch (e: Exception) {
-            "Сбой соединения, Сэр: ${e.localizedMessage}"
+            null
         }
+    }
+
+    private fun handleAiOutput(context: Context, aiText: String): String {
+        val clean = aiText
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+
+        if (clean.startsWith("{") && clean.endsWith("}")) {
+            try {
+                val cmdObj = JSONObject(clean)
+                if (cmdObj.has("action")) {
+                    val execResult = CommandExecutor.execute(context, cmdObj)
+                    val customReply = cmdObj.optString("reply", "")
+                    return if (customReply.isNotEmpty()) "$customReply\n$execResult" else execResult
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return aiText
     }
 }
