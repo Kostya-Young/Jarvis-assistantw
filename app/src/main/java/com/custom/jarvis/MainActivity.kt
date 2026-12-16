@@ -135,7 +135,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         chatContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = ViewGroup.LayoutParams(
+            layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
@@ -259,7 +259,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun askCloudflareAI(accountId: String, token: String, model: String, userText: String): String {
         return try {
-            val url = "https://cloudflare.com"
+            val host = "https://cloudflare.com"
+            val url = "https://$host/client/v4/accounts/$accountId/ai/run/$model"
             val messages = JSONArray().apply {
                 put(JSONObject().apply {
                     put("role", "system")
@@ -271,17 +272,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 })
             }
 
-            val bodyJson = JSONObject().apply {
-DEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-}
-speechRecognizer?.startListening(intent)
-isListening = true
-}
-}
-private fun resetStatus() {
-statusText.text = "● Готов к работе"
-statusText.setTextColor(Color.parseColor("#4CAF50"))
+0"))
 }
 private fun showSettingsDialog() {
 val prefs = getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
@@ -330,4 +321,4 @@ speechRecognizer?.destroy()
 scope.cancel()
 super.onDestroy()
 }
-}
+    }
