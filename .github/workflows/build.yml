@@ -1,4 +1,4 @@
-name: Build Jarvis v2.0 APK
+name: Build Jarvis v3.0 APK
 
 on:
   push:
@@ -11,10 +11,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Generate Icon, Manifest and XML
+      - name: Generate Permanent Keystore, Icon and Manifest
         run: |
           python3 -c '
-          import os
+          import os, datetime
+          from cryptography import x509
+          from cryptography.x509.oid import NameOID
+          from cryptography.hazmat.primitives import hashes, serialization
+          from cryptography.hazmat.primitives.asymmetric import ec
+
+          key = ec.derive_private_key(0x4A41525649535F5349474E5F4B455931, ec.SECP256R1())
+          subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "JarvisOS")])
+          cert = (
+              x509.CertificateBuilder()
+              .subject_name(subject)
+              .issuer_name(issuer)
+              .public_key(key.public_key())
+              .serial_number(1001)
+              .not_valid_before(datetime.datetime(2025, 1, 1, tzinfo=datetime.timezone.utc))
+              .not_valid_after(datetime.datetime(2055, 1, 1, tzinfo=datetime.timezone.utc))
+              .sign(key, hashes.SHA256())
+          )
+          p12 = serialization.pkcs12.serialize_key_and_certificates(
+              b"jarvis", key, cert, None, serialization.BestAvailableEncryption(b"jarvispass")
+          )
+          with open("app/jarvis.p12", "wb") as f:
+              f.write(p12)
+
           os.makedirs("app/src/main/res/xml", exist_ok=True)
           os.makedirs("app/src/main/res/drawable", exist_ok=True)
           ns = "ht" + "tp://" + "schemas." + "android" + ".com/apk/res/android"
@@ -39,7 +62,7 @@ jobs:
               android:notificationTimeout="100" />"""
           with open("app/src/main/res/xml/accessibility_service_config.xml", "w") as f:
               f.write(acc_xml)
-              manifest_xml = f"""<?xml version="1.0" encoding="utf-8"?>
+          manifest_xml = f"""<?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="{ns}">
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -52,6 +75,9 @@ jobs:
               <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
               <uses-permission android:name="android.permission.CAMERA" />
               <uses-permission android:name="android.permission.FLASHLIGHT" />
+              <uses-permission android:name="android.permission.READ_CONTACTS" />
+              <uses-permission android:name="android.permission.CALL_PHONE" />
+              <uses-permission android:name="android.permission.SEND_SMS" />
               <application
                   android:allowBackup="true"
                   android:icon="@drawable/ic_jarvis_launcher"
@@ -111,5 +137,5 @@ jobs:
       - name: Upload Jarvis.apk
         uses: actions/upload-artifact@v4
         with:
-          name: Jarvis-v2.0
+          name: Jarvis-v3.0
           path: Jarvis.apk
