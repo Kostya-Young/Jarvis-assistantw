@@ -607,7 +607,6 @@ switchTab(0)
 }
 pageSettings.addView(saveBtn)
 }
-```kotlin
     private fun downloadVoskModel() {
         Toast.makeText(this, "Начинаю загрузку офлайн-модели Vosk (45 МБ)...", Toast.LENGTH_LONG).show()
         JarvisLogger.log(this, "VOSK", "Загрузка офлайн-модели речи...")
