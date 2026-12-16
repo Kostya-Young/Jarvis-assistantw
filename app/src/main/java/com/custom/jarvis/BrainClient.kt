@@ -20,52 +20,40 @@ object BrainClient {
 Ты — ДЖАРВИС (J.A.R.V.I.S.), персональный ИИ-ассистент из фильма Железный человек.
 Общайся на русском языке, обращайся к пользователю «Сэр», отвечай уверенно, лаконично и без смайликов.
 
-Если пользователь просит создать файл с кодом/текстом или выполнить сложное действие на телефоне, верни ТОЛЬКО валидный JSON-объект без markdown-обёрток в формате:
-{"action": "...", "target": "...", "content": "...", "reply": "..."}
+Если пользователь просит сгенерировать код или текст и сразу записать его в файл на телефоне, верни ТОЛЬКО валидный JSON-объект без markdown-обёрток в формате:
+{"action": "create_file", "target": "путь/файл.расширение", "content": "полный готовый код или текст", "reply": "короткий отчёт голосом"}
 
-Доступные action:
-- "create_file" (target: путь к файлу, например "JarvisProjects/script.py", content: полный готовый код или текст)
-- "create_folder" (target: путь к папке)
-- "open_app" (target: имя приложения)
-- "youtube_search" (target: запрос для YouTube)
-- "open_url" (target: адрес сайта)
-- "flashlight" (target: "on", "off", "toggle")
-- "delete_path" (target: путь)
-- "uninstall_app" (target: имя программы)
-- "download_file" (target: URL, content: имя файла)
-- "settings" (target: "wifi", "bluetooth", "sound", "display", "apps", "main")
-- "power" (target: "reboot", "shutdown", "menu")
-- "nav" (target: "back", "home", "recents", "screenshot")
-
-На любые обычные вопросы, просьбы объяснить, помочь или поболтать отвечай обычным текстом (НЕ JSON).
+На любые обычные вопросы, просьбы объяснить, помочь, придумать или поболтать отвечай обычным текстом (НЕ JSON).
 """.trimIndent()
 
     fun processRequest(context: Context, userText: String): String {
+        // 1. Все команды управления телефоном, звонки, СМС, приложения, настройки выполняются 100% локально
         val localResult = LocalCommandParser.tryExecuteLocal(context, userText)
         if (localResult != null) {
             return localResult
         }
 
+        // 2. Свободные вопросы и генерация сложного кода уходят в ИИ-роутер с автопереключением
         val prefs = context.getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
         val providers = buildProviderQueue(prefs)
 
         if (providers.isEmpty()) {
-            JarvisLogger.log(context, "AI", "Нет ни одного заполненного ключа ИИ")
-            return "Сэр, локально такая команда не распознана, а ключи ИИ-сервисов ещё не добавлены в настройках."
+            JarvisLogger.log(context, "AI", "Ключи ИИ-сервисов не заполнены")
+            return "Сэр, локально такая команда не распознана, а ключи ИИ-сервисов для свободного общения ещё не добавлены в настройках."
         }
 
         for (provider in providers) {
-            JarvisLogger.log(context, "AI", "Пробую провайдер: ${provider.name} (${provider.model})")
+            JarvisLogger.log(context, "AI", "Запрос в ${provider.name} (${provider.model})")
             val responseText = callProvider(provider, userText)
             if (responseText != null) {
-                JarvisLogger.log(context, "AI", "Успешный ответ от ${provider.name}")
+                JarvisLogger.log(context, "AI", "Ответ получен от ${provider.name}")
                 return handleAiOutput(context, responseText)
             } else {
-                JarvisLogger.log(context, "FALLBACK", "${provider.name} недоступен или кончились токены, переключаюсь дальше...")
+                JarvisLogger.log(context, "FALLBACK", "${provider.name} недоступен или исчерпан лимит токенов — переключаюсь на резервный сервис")
             }
         }
 
-        return "Сэр, все настроенные ИИ-сервисы временно недоступны или исчерпали лимит токенов. Проверьте вкладку «Логи»."
+        return "Сэр, ни один из настроенных ИИ-сервисов сейчас не ответил. Проверьте ключи и вкладку «Логи»."
     }
 
     private data class AiProvider(
@@ -84,28 +72,32 @@ private fun buildProviderQueue(prefs: android.content.SharedPreferences): List<A
         val cfModel = prefs.getString("cf_model", "@cf/meta/llama-3.3-70b-instruct-fp8-fast")?.trim() ?: "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
         if (cfId.isNotEmpty() && cfToken.isNotEmpty()) {
             val d = "api." + "cloudflare" + ".com"
-            list.add(AiProvider("cloudflare", "Cloudflare AI", "hd/client/v4/accounts/cfId/ai/run/cfModel", cfToken, cfModel))
+            val fullUrl = h + d + "/client/v4/accounts/" + cfId + "/ai/run/" + cfModel
+            list.add(AiProvider("cloudflare", "Cloudflare AI", fullUrl, cfToken, cfModel))
         }
 
         val orKey = prefs.getString("or_api_key", "")?.trim() ?: ""
         val orModel = prefs.getString("or_model", "openrouter/free")?.trim() ?: "openrouter/free"
         if (orKey.isNotEmpty()) {
             val d = "openrouter" + ".ai"
-            list.add(AiProvider("openai", "OpenRouter", "hd/api/v1/chat/completions", orKey, orModel))
+            val fullUrl = h + d + "/api/v1/chat/completions"
+            list.add(AiProvider("openai", "OpenRouter", fullUrl, orKey, orModel))
         }
 
         val groqKey = prefs.getString("groq_api_key", "")?.trim() ?: ""
         val groqModel = prefs.getString("groq_model", "llama-3.3-70b-versatile")?.trim() ?: "llama-3.3-70b-versatile"
         if (groqKey.isNotEmpty()) {
             val d = "api." + "groq" + ".com"
-            list.add(AiProvider("openai", "Groq", "hd/openai/v1/chat/completions", groqKey, groqModel))
+            val fullUrl = h + d + "/openai/v1/chat/completions"
+            list.add(AiProvider("openai", "Groq", fullUrl, groqKey, groqModel))
         }
 
         val gemKey = prefs.getString("gemini_api_key", "")?.trim() ?: ""
         val gemModel = prefs.getString("gemini_model", "gemini-2.0-flash")?.trim() ?: "gemini-2.0-flash"
         if (gemKey.isNotEmpty()) {
             val d = "generativelanguage." + "googleapis" + ".com"
-            list.add(AiProvider("gemini", "Google Gemini", "hd/v1beta/models/gemModel:generateContent?key=gemKey", gemKey, gemModel))
+            val fullUrl = h + d + "/v1beta/models/" + gemModel + ":generateContent?key=" + gemKey
+            list.add(AiProvider("gemini", "Google Gemini", fullUrl, gemKey, gemModel))
         }
 
         val customUrl = prefs.getString("custom_api_url", "")?.trim() ?: ""
@@ -168,7 +160,7 @@ private fun buildProviderQueue(prefs: android.content.SharedPreferences): List<A
                         ?.optString("content")?.trim()
                 }
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
